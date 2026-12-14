@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Invoice panel</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  body { font-family: -apple-system, Segoe UI, Roboto, sans-serif; margin: 0; padding: 14px;
+         background: var(--tg-theme-bg-color, #fff); color: var(--tg-theme-text-color, #222); }
+  h1 { font-size: 20px; margin: 4px 0 12px; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 16px; }
+  .card { background: var(--tg-theme-secondary-bg-color, #f2f2f2); border-radius: 10px; padding: 10px; text-align: center; }
+  .card b { display: block; font-size: 22px; }
+  .card span { font-size: 12px; opacity: .75; }
+  .inv { background: var(--tg-theme-secondary-bg-color, #f2f2f2); border-radius: 10px; padding: 10px; margin-bottom: 8px; }
+  .inv .top { display: flex; justify-content: space-between; font-weight: 600; }
+  .inv .sub { font-size: 13px; opacity: .75; margin: 2px 0 8px; }
+  .btns { display: flex; gap: 6px; }
+  .btns button { flex: 1; border: 1px solid #ccc; border-radius: 8px; padding: 7px; font-size: 14px;
+                 background: transparent; color: inherit; }
+  .btns button.on-approve { background: #2e7d32; color: #fff; border-color: #2e7d32; }
+  .btns button.on-reject { background: #c62828; color: #fff; border-color: #c62828; }
+  .empty { text-align: center; padding: 30px 0; opacity: .7; }
+</style>
+</head>
+<body>
+<h1>🧾 Invoice panel</h1>
+<div class="stats">
+  <div class="card"><b id="p">–</b><span>Pending</span></div>
+  <div class="card"><b id="a">–</b><span>Approved</span></div>
+  <div class="card"><b id="r">–</b><span>Rejected</span></div>
+</div>
+<div id="list"></div>
+
+<script>
+  const tg = window.Telegram.WebApp;
+  tg.ready();
+  tg.expand();
+
+  // data sent by the bot in the URL (?d=base64url(JSON))
+  function readData() {
+    const d = new URLSearchParams(location.search).get("d");
+    if (!d) return { stats: {}, pending: [] };
+    let b64 = d.replace(/-/g, "+").replace(/_/g, "/");
+    while (b64.length % 4) b64 += "=";
+    return JSON.parse(decodeURIComponent(escape(atob(b64))));
+  }
+
+  const data = readData();
+  const choices = {};   // invoice id -> "approve" | "reject"
+
+  document.getElementById("p").textContent = data.stats.pending ?? 0;
+  document.getElementById("a").textContent = data.stats.approved ?? 0;
+  document.getElementById("r").textContent = data.stats.rejected ?? 0;
+
+  const list = document.getElementById("list");
+  if (!data.pending.length) {
+    list.innerHTML = '<div class="empty">🎉 Nothing to approve</div>';
+  }
+  data.pending.forEach(inv => {
+    const div = document.createElement("div");
+    div.className = "inv";
+    div.innerHTML = `<div class="top"><span>#${inv.id} ${inv.supplier}</span><span>${inv.amount.toFixed(2)} €</span></div>
+      <div class="sub">${inv.no} · due ${inv.due}</div>
+      <div class="btns"><button data-a="approve">✅ Approve</button><button data-a="reject">❌ Reject</button></div>`;
+    div.querySelectorAll("button").forEach(btn => btn.onclick = () => {
+      const a = btn.dataset.a;
+      choices[inv.id] = choices[inv.id] === a ? undefined : a;
+      div.querySelectorAll("button").forEach(b => b.className = (choices[inv.id] === b.dataset.a) ? "on-" + b.dataset.a : "");
+      tg.HapticFeedback && tg.HapticFeedback.selectionChanged();
+      updateMainButton();
+    });
+    list.appendChild(div);
+  });
+
+  function selected() {
+    return Object.entries(choices).filter(([, a]) => a).map(([id, a]) => ({ id: Number(id), action: a }));
+  }
+
+  function updateMainButton() {
+    const n = selected().length;
+    if (n) { tg.MainButton.setText(`Send ${n} decision(s)`); tg.MainButton.show(); }
+    else { tg.MainButton.hide(); }
+  }
+
+  // send the decisions back to the bot; the bot forwards them to the back-end
+  tg.MainButton.onClick(() => {
+    tg.sendData(JSON.stringify({ decisions: selected() }));
+  });
+</script>
+</body>
+</html>
